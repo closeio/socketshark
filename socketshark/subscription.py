@@ -212,6 +212,7 @@ class Subscription:
                     error=e.error,
                 )
                 await self.self_unsubscribe(e.error)
+                return
 
     async def send_heartbeat(self) -> None:
         await self.perform_service_request("on_heartbeat")
@@ -513,7 +514,12 @@ class Subscription:
             if task:
                 task.cancel()
 
-        if self._periodic_authorizer_task:
+        # self_unsubscribe() runs inside the periodic authorizer task, and still
+        # has to call the unsubscribe hooks and notify the client.
+        if (
+            self._periodic_authorizer_task
+            and self._periodic_authorizer_task is not asyncio.current_task()
+        ):
             self._periodic_authorizer_task.cancel()
 
         if self._periodic_heartbeat_task:
