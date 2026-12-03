@@ -78,6 +78,13 @@ TEST_CONFIG = {
             "on_subscribe": "http://my-service/on_subscribe/",
             "on_authorization_change": "http://my-service/on_auth_change/",
         },
+        "periodic_authorizer_with_unsubscribe": {
+            "require_authentication": True,
+            "authorizer": "http://auth-service/auth/authorizer/",
+            "authorization_renewal_period": 0.2,
+            "before_unsubscribe": "http://my-service/unsubscribe/",
+            "on_unsubscribe": "http://my-service/on_unsubscribe/",
+        },
         "periodic_heartbeat": {
             "require_authentication": False,
             "on_heartbeat": "http://my-service/heartbeat/",
@@ -1093,6 +1100,64 @@ class TestSession:
                 "subscription": "periodic_authorizer.topic2",
                 "error": "no longer authorized",
             }
+
+        assert client.log == []
+
+        await shark.shutdown()
+
+    @pytest.mark.asyncio
+    async def test_subscription_periodic_authorizer_unsubscribe_hooks(self):
+        """
+        Test that a failed periodic authorization calls the unsubscribe hooks
+        and notifies the client.
+        """
+        shark = SocketShark(TEST_CONFIG)
+        await shark.prepare()
+        client = MockClient(shark)
+        session = client.session
+
+        await self._auth_session(session)
+
+        conf = TEST_CONFIG["SERVICES"]["periodic_authorizer_with_unsubscribe"]
+        subscription = "periodic_authorizer_with_unsubscribe.topic"
+
+        async with aiointercept(mock_external_urls=True) as mock_responses:
+            mock_responses.post(conf["authorizer"], payload={"status": "ok"})
+            mock_responses.post(
+                conf["authorizer"],
+                payload={"status": "error", "error": "no longer authorized"},
+            )
+            mock_responses.post(
+                conf["before_unsubscribe"],
+                payload={"status": "ok", "data": {"foo": "bar"}},
+            )
+            mock_responses.post(conf["on_unsubscribe"], payload={})
+
+            await session.on_client_event(
+                {"event": "subscribe", "subscription": subscription}
+            )
+            assert client.log.pop() == {
+                "event": "subscribe",
+                "subscription": subscription,
+                "status": "ok",
+            }
+
+            await asyncio.sleep(0.3)
+
+            assert client.log.pop() == {
+                "event": "unsubscribe",
+                "subscription": subscription,
+                "data": {"foo": "bar"},
+                "error": "no longer authorized",
+            }
+            assert subscription not in session.subscriptions
+
+            requests = mock_responses.requests
+            assert len(requests[("POST", URL(conf["authorizer"]))]) == 2
+            assert (
+                len(requests[("POST", URL(conf["before_unsubscribe"]))]) == 1
+            )
+            assert len(requests[("POST", URL(conf["on_unsubscribe"]))]) == 1
 
         assert client.log == []
 
