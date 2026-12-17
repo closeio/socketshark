@@ -211,7 +211,11 @@ class Subscription:
                     subscription=self.name,
                     error=e.error,
                 )
+                # Keep the cleanup from cancelling this task: it still has to
+                # run the unsubscribe hooks and notify the client.
+                self._periodic_authorizer_task = None
                 await self.self_unsubscribe(e.error)
+                return
 
     async def send_heartbeat(self) -> None:
         await self.perform_service_request("on_heartbeat")
