@@ -1109,7 +1109,8 @@ class TestSession:
     async def test_subscription_periodic_authorizer_unsubscribe_hooks(self):
         """
         Test that a failed periodic authorization calls the unsubscribe hooks
-        and notifies the client.
+        and notifies the client. The periodic authorizer task must then end on
+        its own, not by being cancelled.
         """
         shark = SocketShark(TEST_CONFIG)
         await shark.prepare()
@@ -1141,6 +1142,8 @@ class TestSession:
                 "subscription": subscription,
                 "status": "ok",
             }
+            sub = session.subscriptions[subscription]
+            task = sub._periodic_authorizer_task
 
             await asyncio.sleep(0.3)
 
@@ -1151,6 +1154,7 @@ class TestSession:
                 "error": "no longer authorized",
             }
             assert subscription not in session.subscriptions
+            assert task.done() and not task.cancelled()
 
             requests = mock_responses.requests
             assert len(requests[("POST", URL(conf["authorizer"]))]) == 2

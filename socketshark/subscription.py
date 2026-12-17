@@ -211,6 +211,9 @@ class Subscription:
                     subscription=self.name,
                     error=e.error,
                 )
+                # Keep the cleanup from cancelling this task: it still has to
+                # run the unsubscribe hooks and notify the client.
+                self._periodic_authorizer_task = None
                 await self.self_unsubscribe(e.error)
                 return
 
@@ -514,12 +517,7 @@ class Subscription:
             if task:
                 task.cancel()
 
-        # self_unsubscribe() runs inside the periodic authorizer task, and still
-        # has to call the unsubscribe hooks and notify the client.
-        if (
-            self._periodic_authorizer_task
-            and self._periodic_authorizer_task is not asyncio.current_task()
-        ):
+        if self._periodic_authorizer_task:
             self._periodic_authorizer_task.cancel()
 
         if self._periodic_heartbeat_task:
